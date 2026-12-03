@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import maplibregl, { type GeoJSONSource, type LngLatBoundsLike, type StyleSpecification } from 'maplibre-gl';
 import {
   DEST_BY_ID, MONTHS_LONG, REGION_COLOR, REGION_LABEL, SEASON_COLOR, SEASON_LABEL, SUBSPOT_META,
@@ -47,7 +47,7 @@ const FALLBACK_STYLE: StyleSpecification = {
 };
 
 /** Ortsnamen bevorzugt auf Deutsch/Englisch statt in Thai-Schrift */
-const LATIN_NAME = ['coalesce', ['get', 'name:de'], ['get', 'name_en'], ['get', 'name:en'], ['get', 'name:latin'], ['get', 'name']];
+const LATIN_NAME = ['coalesce', ['get', 'name:de'], ['get', 'name_en'], ['get', 'name:en'], ['get', 'name:latin'], ''];
 
 function localizeLabels(map: maplibregl.Map) {
   for (const layer of map.getStyle().layers ?? []) {
@@ -109,22 +109,43 @@ const LABEL_PRIORITY = [
   'koh-chang', 'koh-samet', 'koh-lipe', 'railay', 'koh-yao-noi', 'koh-kood',
 ];
 
-/** Blendet Labels aus, die sich mit wichtigeren Labels oder Pins überschneiden */
-function declutter(markers: Record<string, { el: HTMLElement }>) {
+/**
+ * Platziert Labels kollisionsfrei: Ragt ein Label aus der Karte, wechselt es auf die
+ * andere Seite des Pins; überdeckt es ein wichtigeres Label oder einen Pin, wird es ausgeblendet.
+ */
+function declutter(markers: Record<string, { el: HTMLElement }>, container: HTMLElement) {
+  const box = container.getBoundingClientRect();
   const entries = LABEL_PRIORITY.map((id) => markers[id]).filter(Boolean);
-  entries.forEach(({ el }) => el.classList.remove('label-hidden'));
+  for (const { el } of entries) {
+    el.classList.remove('label-hidden');
+    const side = el.dataset.side ?? (el.classList.contains('label-left') ? 'left' : 'right');
+    el.dataset.side = side;
+    el.classList.toggle('label-left', side === 'left');
+    el.classList.toggle('label-right', side === 'right');
+  }
   const pins = entries.filter(({ el }) => !el.classList.contains('is-dimmed')).map(({ el }) => el.querySelector('.pin-core')!.getBoundingClientRect());
   const placed: DOMRect[] = [];
   const hit = (a: DOMRect, b: DOMRect) => a.left < b.right - 1 && b.left < a.right - 1 && a.top < b.bottom - 1 && b.top < a.bottom - 1;
+  const inside = (r: DOMRect) => r.left >= box.left + 2 && r.right <= box.right - 2;
   for (const { el } of entries) {
     if (el.classList.contains('is-dimmed')) continue;
-    const r = el.querySelector('.pin-label')!.getBoundingClientRect();
+    const label = el.querySelector('.pin-label')!;
     const own = el.querySelector('.pin-core')!.getBoundingClientRect();
-    if (placed.some((p) => hit(r, p)) || pins.some((p) => p !== own && hit(r, p) && !(p.left === own.left && p.top === own.top))) {
-      el.classList.add('label-hidden');
-    } else {
-      placed.push(r);
+    const blocked = (r: DOMRect) => placed.some((p) => hit(r, p)) || pins.some((p) => hit(r, p) && !(p.left === own.left && p.top === own.top));
+    let r = label.getBoundingClientRect();
+    if (!inside(r) || blocked(r)) {
+      // andere Seite probieren
+      el.classList.toggle('label-left');
+      el.classList.toggle('label-right');
+      r = label.getBoundingClientRect();
+      if (!inside(r) || blocked(r)) {
+        el.classList.toggle('label-left');
+        el.classList.toggle('label-right');
+        el.classList.add('label-hidden');
+        continue;
+      }
     }
+    placed.push(r);
   }
 }
 
@@ -137,10 +158,12 @@ function padding(map: maplibregl.Map, extra = 30) {
   const bar = document.querySelector('[data-map-overlay="top"]')?.getBoundingClientRect();
   const legend = document.querySelector('[data-map-overlay="bottom"]')?.getBoundingClientRect();
   let top = (bar ? Math.max(0, bar.bottom - box.top) : 0) + extra;
-  let bottom = (legend ? Math.max(0, box.bottom - legend.top) : 0) + 16;
+  const mobile = window.innerWidth < 1024;
+  const sheetH = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--sheet-h')) || 0;
+  let bottom = mobile ? sheetH + 56 : (legend ? Math.max(0, box.bottom - legend.top) : 0) + 16;
   let side = Math.min(60, box.width * 0.08);
   // Nie mehr als ~60 % der Höhe für Padding verbrauchen
-  const maxV = box.height * 0.6;
+  const maxV = box.height * (mobile ? 0.88 : 0.6);
   if (top + bottom > maxV) {
     const f = maxV / (top + bottom);
     top *= f;
@@ -335,7 +358,7 @@ export default function MapView({ destinations, filters, selected, onSelect, act
       }
     };
     map.on('zoom', onZoom);
-    map.on('moveend', () => declutter(markersRef.current));
+    map.on('moveend', () => declutter(markersRef.current, container));
 
     /* Ziel-Marker einmalig anlegen */
     for (const d of Object.values(DEST_BY_ID)) {
@@ -370,7 +393,7 @@ export default function MapView({ destinations, filters, selected, onSelect, act
     /* Größe beobachten (Layoutwechsel, Safari misst beim Start evtl. 0×0) */
     const ro = new ResizeObserver(() => {
       map.resize();
-      requestAnimationFrame(() => declutter(markersRef.current));
+      requestAnimationFrame(() => declutter(markersRef.current, container));
       if (!initialFitDone.current && container.clientWidth > 50 && container.clientHeight > 50) {
         initialFitDone.current = true;
         if (!live.current.selected) map.fitBounds(ALL_BOUNDS, { padding: padding(map), duration: 0 });
@@ -404,7 +427,7 @@ export default function MapView({ destinations, filters, selected, onSelect, act
       badge.textContent = nr ?? '';
       badge.style.display = nr ? 'grid' : 'none';
     }
-    requestAnimationFrame(() => declutter(markersRef.current));
+    requestAnimationFrame(() => containerRef.current && declutter(markersRef.current, containerRef.current));
   }, [destinations, filters, selected, routeNumbers, showRoute]);
 
   /* ----- Overlays aktualisieren ----- */
@@ -494,28 +517,53 @@ export default function MapView({ destinations, filters, selected, onSelect, act
 }
 
 function Legend({ selected, month }: { selected: Destination | null; month: number }) {
-  return (
-    <div data-map-overlay="bottom" className="pointer-events-none absolute bottom-3 left-3 z-[5] max-w-[70%] rounded-xl border border-slate-200/70 bg-white/95 px-3 py-2 text-[11px] shadow-lg max-sm:origin-bottom-left max-sm:scale-90">
-      {selected ? (
-        <div className="flex flex-wrap gap-x-3 gap-y-1">
-          {Object.entries(SUBSPOT_META).map(([k, m]) => (
-            <span key={k} className="flex items-center gap-1 font-medium text-slate-600">
-              <span className="h-2.5 w-2.5 rounded-full" style={{ background: m.color }} /> {m.label}
-            </span>
-          ))}
-        </div>
-      ) : (
-        <>
-          <div className="mb-1 font-bold text-slate-700">Wetter im {MONTHS_LONG[month]}</div>
-          <div className="flex flex-wrap gap-x-3 gap-y-1">
-            {(Object.keys(SEASON_COLOR) as Season[]).map((s) => (
-              <span key={s} className="flex items-center gap-1 font-medium text-slate-600">
-                <span className="h-2.5 w-2.5 rounded-full ring-2 ring-white" style={{ background: SEASON_COLOR[s] }} /> {SEASON_LABEL[s]}
-              </span>
-            ))}
-          </div>
-        </>
-      )}
+  const [open, setOpen] = useState(false);
+  const content = selected ? (
+    <div className="flex flex-wrap gap-x-3 gap-y-1">
+      {Object.entries(SUBSPOT_META).map(([k, m]) => (
+        <span key={k} className="flex items-center gap-1 font-medium text-slate-600">
+          <span className="h-2.5 w-2.5 rounded-full" style={{ background: m.color }} /> {m.label}
+        </span>
+      ))}
     </div>
+  ) : (
+    <>
+      <div className="mb-1 font-bold text-slate-700">Wetter im {MONTHS_LONG[month]}</div>
+      <div className="flex flex-wrap gap-x-3 gap-y-1">
+        {(Object.keys(SEASON_COLOR) as Season[]).map((s) => (
+          <span key={s} className="flex items-center gap-1 font-medium text-slate-600">
+            <span className="h-2.5 w-2.5 rounded-full ring-2 ring-white" style={{ background: SEASON_COLOR[s] }} /> {SEASON_LABEL[s]}
+          </span>
+        ))}
+      </div>
+    </>
+  );
+
+  return (
+    <>
+      {/* Desktop */}
+      <div data-map-overlay="bottom" className="pointer-events-none absolute bottom-3 left-3 z-[5] hidden max-w-[70%] rounded-xl border border-slate-200/70 bg-white/95 px-3 py-2 text-[11px] shadow-lg lg:block">
+        {content}
+      </div>
+      {/* Handy: kompakter Knopf direkt über dem Bottom Sheet */}
+      <div className="mobile-legend absolute left-3 z-[5] max-w-[80%] text-[11px] transition-[bottom] duration-300 lg:hidden" style={{ bottom: 'calc(var(--sheet-h, 0px) + 10px)' }}>
+        {open && <div className="mb-1.5 rounded-xl border border-slate-200/70 bg-white/95 px-3 py-2 shadow-lg">{content}</div>}
+        <button
+          onClick={() => setOpen((o) => !o)}
+          className="flex items-center gap-1.5 rounded-full border border-slate-200/70 bg-white/95 px-3 py-1.5 font-semibold text-slate-700 shadow-md"
+        >
+          {selected ? (
+            <span className="flex -space-x-0.5">
+              {Object.values(SUBSPOT_META).slice(0, 4).map((m) => <span key={m.label} className="h-2.5 w-2.5 rounded-full ring-1 ring-white" style={{ background: m.color }} />)}
+            </span>
+          ) : (
+            <span className="flex -space-x-0.5">
+              {Object.values(SEASON_COLOR).map((c) => <span key={c} className="h-2.5 w-2.5 rounded-full ring-1 ring-white" style={{ background: c }} />)}
+            </span>
+          )}
+          Legende
+        </button>
+      </div>
+    </>
   );
 }

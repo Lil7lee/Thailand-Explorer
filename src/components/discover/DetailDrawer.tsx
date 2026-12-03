@@ -38,7 +38,7 @@ export default function DetailDrawer({ dest, month, onClose, activeSpot, onSpot 
   return (
     <div className="scrollbar-thin h-full overflow-y-auto">
       {/* Header */}
-      <div className="sticky top-0 z-10 border-b border-slate-100 bg-white/90 px-5 pt-4 pb-3 backdrop-blur-md">
+      <div className="sticky top-0 z-10 border-b border-slate-100 bg-white/95 px-5 pt-1 pb-3 lg:pt-4">
         <div className="flex items-start justify-between gap-3">
           <div className="min-w-0">
             <div className="flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider" style={{ color: REGION_COLOR[dest.region] }}>

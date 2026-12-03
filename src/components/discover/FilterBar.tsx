@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import { CalendarDays, ChevronDown, Route, SlidersHorizontal, Sun, X } from 'lucide-react';
 import { BUDGET_LABEL, MONTHS, MONTHS_LONG, VIBE_EMOJI, VIBE_LABEL } from '../../data/destinations';
@@ -32,6 +32,14 @@ function Chip({ active, onClick, children }: { active: boolean; onClick: () => v
 
 export default function FilterBar({ filters, onChange, showRoute, onToggleRoute }: Props) {
   const [open, setOpen] = useState(false);
+  const monthsRef = useRef<HTMLDivElement>(null);
+
+  // Gewählten Monat in der (auf dem Handy scrollbaren) Leiste mittig zeigen
+  useEffect(() => {
+    const box = monthsRef.current;
+    const btn = box?.children[filters.month] as HTMLElement | undefined;
+    if (box && btn) box.scrollTo({ left: btn.offsetLeft - box.clientWidth / 2 + btn.clientWidth / 2, behavior: 'smooth' });
+  }, [filters.month]);
   const toggle = <T,>(list: T[], v: T) => (list.includes(v) ? list.filter((x) => x !== v) : [...list, v]);
   const activeCount = filters.vibes.length + filters.budgets.length + (filters.onlyGoodSeason ? 1 : 0);
 
@@ -42,7 +50,7 @@ export default function FilterBar({ filters, onChange, showRoute, onToggleRoute 
         <div className="flex items-center gap-2 px-3 pt-2.5 pb-2">
           <CalendarDays className="h-4 w-4 shrink-0 text-cyan-600" />
           <span className="hidden shrink-0 text-xs font-bold text-slate-700 sm:inline">Reisemonat</span>
-          <div className="no-scrollbar flex flex-1 gap-1 overflow-x-auto">
+          <div ref={monthsRef} className="no-scrollbar relative flex flex-1 gap-1 overflow-x-auto">
             {MONTHS.map((m, i) => (
               <button
                 key={m}

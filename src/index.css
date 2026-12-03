@@ -23,6 +23,14 @@ body { @apply bg-sand-50 text-slate-800 antialiased; }
 .maplibregl-map { font-family: inherit; background: #eef2f5; }
 .maplibregl-ctrl-group { border-radius: 12px !important; box-shadow: 0 6px 18px -6px rgba(15,23,42,.35) !important; overflow: hidden; }
 .maplibregl-ctrl-attrib { font-size: 10px; }
+/* Handy: Zoom per Pinch, Bedienelemente rutschen mit dem Bottom Sheet */
+@media (max-width: 1023px) {
+  .maplibregl-ctrl-bottom-right { bottom: var(--sheet-h, 0px); transition: bottom .3s; }
+  .maplibregl-ctrl-bottom-right .maplibregl-ctrl-group { display: none; }
+  html[data-sheet='full'] .mobile-legend,
+  html[data-sheet='full'] .maplibregl-ctrl-bottom-right { opacity: 0; pointer-events: none; }
+  .mobile-legend, .maplibregl-ctrl-bottom-right { transition: bottom .3s, opacity .2s; }
+}
 
 /* Ziel-Pin: Element ist 0×0 an der echten Position; Pin wird bei Bedarf aufgefächert */
 .dest-pin { width: 0; height: 0; cursor: pointer; --k: 1; --season: #22c55e; will-change: transform; }

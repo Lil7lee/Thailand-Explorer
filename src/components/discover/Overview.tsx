@@ -7,20 +7,20 @@ import {
 import { matchesFilters, scoreDestination, type Filters } from '../../filters';
 import SmartImage from './SmartImage';
 
-export default function Overview({ filters, onSelect }: { filters: Filters; onSelect: (id: string) => void }) {
+export default function Overview({ filters, onSelect, onExpand }: { filters: Filters; onSelect: (id: string) => void; onExpand?: () => void }) {
   const { isWishlisted } = useTrip();
   const list = DESTINATIONS.filter((d) => matchesFilters(d, filters)).sort(
     (a, b) => scoreDestination(b, filters) - scoreDestination(a, filters),
   );
 
   return (
-    <div className="scrollbar-thin h-full overflow-y-auto px-5 py-5">
-      <div className="mb-4">
+    <div className="scrollbar-thin h-full overflow-y-auto px-5 pt-1 pb-5 lg:pt-5">
+      <div className="mb-4" onClick={onExpand} role={onExpand ? 'button' : undefined}>
         <div className="flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-cyan-600">
           <Compass className="h-3.5 w-3.5" /> Empfehlungen für {MONTHS_LONG[filters.month]}
         </div>
         <h2 className="mt-1 text-xl font-extrabold tracking-tight text-slate-900">Wohin soll’s gehen?</h2>
-        <p className="mt-1 text-sm text-slate-500">
+        <p className="mt-1 text-sm text-slate-500 max-lg:text-[13px]">
           Klicke auf einen Pin oder eine Karte. Sortiert nach Wetter und deinen Vibes – {list.length} von {DESTINATIONS.length} Spots passen.
         </p>
       </div>
