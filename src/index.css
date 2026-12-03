@@ -21,6 +21,8 @@ body { @apply bg-sand-50 text-slate-800 antialiased; }
 
 /* ---------- Leaflet-Pins ---------- */
 .leaflet-container { font-family: inherit; background: #e0f2fe; }
+/* OSM-Kacheln etwas ruhiger, damit Pins im Vordergrund stehen */
+.base-tiles { filter: saturate(.55) brightness(1.04) contrast(.95); }
 .dest-pin { background: none !important; border: none !important; }
 .dest-pin .pin {
   position: relative;

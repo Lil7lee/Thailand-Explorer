@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Circle, MapContainer, Marker, Polyline, TileLayer, Tooltip, useMap, useMapEvents } from 'react-leaflet';
 import L from 'leaflet';
 import {
@@ -21,7 +21,6 @@ interface Props {
 const OVERVIEW_CENTER: [number, number] = [10.6, 100.6];
 const OVERVIEW_ZOOM = 6;
 const ALL_BOUNDS = L.latLngBounds(DESTINATIONS_COORDS());
-const OVERVIEW_PAD = { paddingTopLeft: [30, 150] as L.PointTuple, paddingBottomRight: [30, 70] as L.PointTuple };
 
 function DESTINATIONS_COORDS() {
   return Object.values(DEST_BY_ID).map((d) => d.coords);
@@ -42,24 +41,93 @@ const REGION_ZONES: { region: Exclude<Region, 'festland'>; center: [number, numb
 
 function FlyController({ selected, activeSpot }: { selected: Destination | null; activeSpot: number | null }) {
   const map = useMap();
+  const [ready, setReady] = useState(false);
+
+  // Erst loslegen, wenn der Container eine echte Größe hat (Safari misst sonst 0×0
+  // und der Startausschnitt landet im Nirgendwo). Bei jeder Größenänderung neu messen.
   useEffect(() => {
+    const el = map.getContainer();
+    const check = () => {
+      map.invalidateSize({ pan: false });
+      const size = map.getSize();
+      if (size.x > 50 && size.y > 50) setReady(true);
+    };
+    check();
+    const ro = new ResizeObserver(check);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [map]);
+
+  const first = useRef(true);
+  useEffect(() => {
+    if (!ready) return;
+    const animate = !first.current;
+    first.current = false;
     if (selected && activeSpot !== null && selected.subSpots[activeSpot]) {
       map.flyTo(selected.subSpots[activeSpot].coords, Math.max(map.getZoom(), selected.zoom + 1), { duration: 0.8 });
     } else if (selected) {
       // Auf Insel inkl. aller Sub-Spots zoomen
       const bounds = L.latLngBounds([selected.coords, ...selected.subSpots.map((s) => s.coords)]);
-      map.flyToBounds(bounds, { duration: 1.1, maxZoom: selected.zoom + 1, paddingTopLeft: [40, 150], paddingBottomRight: [40, 60] });
+      const opts = { maxZoom: selected.zoom + 1, ...padFor(map, [40, 150], [40, 60]) };
+      if (animate) map.flyToBounds(bounds, { ...opts, duration: 1.1 });
+      else map.fitBounds(bounds, opts);
     } else {
-      map.flyToBounds(ALL_BOUNDS, { ...OVERVIEW_PAD, duration: 1 });
+      const opts = padFor(map, [30, 150], [30, 70]);
+      if (animate) map.flyToBounds(ALL_BOUNDS, { ...opts, duration: 1 });
+      else map.fitBounds(ALL_BOUNDS, opts);
     }
-  }, [selected, activeSpot, map]);
+  }, [selected, activeSpot, map, ready]);
 
-  // Nach Layout-Wechseln Größe neu berechnen
-  useEffect(() => {
-    const t = setTimeout(() => map.invalidateSize(), 350);
-    return () => clearTimeout(t);
-  }, [map]);
   return null;
+}
+
+/** Padding nur so groß, wie der Kartenbereich es zulässt (kleine Screens) */
+function padFor(map: L.Map, tl: L.PointTuple, br: L.PointTuple) {
+  const { x, y } = map.getSize();
+  const fx = Math.min(1, (x * 0.4) / (tl[0] + br[0]));
+  const fy = Math.min(1, (y * 0.5) / (tl[1] + br[1]));
+  return {
+    paddingTopLeft: [tl[0] * fx, tl[1] * fy] as L.PointTuple,
+    paddingBottomRight: [br[0] * fx, br[1] * fy] as L.PointTuple,
+  };
+}
+
+/** Kartenkacheln ohne API-Key; fällt bei Ladefehlern automatisch auf Esri zurück */
+const TILE_PROVIDERS = [
+  {
+    url: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
+    attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>',
+    maxNativeZoom: 19,
+  },
+  {
+    url: 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}',
+    attribution: 'Tiles &copy; Esri',
+    maxNativeZoom: 19,
+  },
+];
+
+function BaseTiles() {
+  const [idx, setIdx] = useState(0);
+  const errors = useRef(0);
+  const p = TILE_PROVIDERS[idx];
+  return (
+    <TileLayer
+      key={p.url}
+      url={p.url}
+      attribution={p.attribution}
+      maxNativeZoom={p.maxNativeZoom}
+      className="base-tiles"
+      eventHandlers={{
+        tileerror: () => {
+          errors.current += 1;
+          if (errors.current > 6 && idx < TILE_PROVIDERS.length - 1) {
+            errors.current = 0;
+            setIdx(idx + 1);
+          }
+        },
+      }}
+    />
+  );
 }
 
 function destIcon(d: Destination, season: Season, state: 'active' | 'dimmed' | 'normal', routeNr: string | null) {
@@ -114,11 +182,7 @@ export default function MapView({ destinations, filters, selected, onSelect, act
         className="h-full w-full"
         maxBounds={[[3, 94], [21, 108]]}
       >
-        <TileLayer
-          attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OSM</a> &copy; <a href="https://carto.com/">CARTO</a>'
-          url="https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png"
-          subdomains="abcd"
-        />
+        <BaseTiles />
         <ZoomControlBottom />
         <ZoomWatcher onZoom={setZoom} />
         <FlyController selected={selected} activeSpot={activeSpot} />
