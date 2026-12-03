@@ -1,0 +1,96 @@
+@import url('https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap');
+@import 'tailwindcss';
+
+@theme {
+  --font-sans: 'Plus Jakarta Sans', ui-sans-serif, system-ui, sans-serif;
+  --color-lagoon-50: #ecfeff;
+  --color-lagoon-100: #cffafe;
+  --color-lagoon-500: #06b6d4;
+  --color-lagoon-600: #0891b2;
+  --color-lagoon-700: #0e7490;
+  --color-sand-50: #fdfaf3;
+  --color-sand-100: #f8f1e1;
+}
+
+html, body, #root { height: 100%; }
+body { @apply bg-sand-50 text-slate-800 antialiased; }
+
+.scrollbar-thin { scrollbar-width: thin; scrollbar-color: #cbd5e1 transparent; }
+.no-scrollbar { scrollbar-width: none; }
+.no-scrollbar::-webkit-scrollbar { display: none; }
+
+/* ---------- Leaflet-Pins ---------- */
+.leaflet-container { font-family: inherit; background: #e0f2fe; }
+.dest-pin { background: none !important; border: none !important; }
+.dest-pin .pin {
+  position: relative;
+  width: 34px; height: 34px;
+  display: grid; place-items: center;
+  transition: transform .25s cubic-bezier(.2,.8,.2,1), opacity .25s;
+}
+.dest-pin .pin-core {
+  width: 30px; height: 30px; border-radius: 9999px;
+  display: grid; place-items: center;
+  color: white; font-size: 14px; font-weight: 700;
+  border: 3px solid var(--season, #22c55e);
+  background: var(--region, #0ea5e9);
+  box-shadow: 0 6px 16px -4px rgba(15,23,42,.45);
+  position: relative; z-index: 2;
+}
+.dest-pin .pin-pulse {
+  position: absolute; inset: 0; border-radius: 9999px;
+  background: var(--region, #0ea5e9);
+  opacity: 0; z-index: 1;
+}
+.dest-pin .pin-label {
+  position: absolute; top: 36px; left: 50%; transform: translateX(-50%);
+  white-space: nowrap; font-size: 11px; font-weight: 700;
+  padding: 2px 8px; border-radius: 9999px;
+  background: rgba(255,255,255,.92); color: #0f172a;
+  box-shadow: 0 2px 6px rgba(15,23,42,.15);
+  pointer-events: none;
+}
+.dest-pin:hover .pin, .dest-pin.is-active .pin { transform: scale(1.2); }
+.dest-pin:hover .pin-pulse, .dest-pin.is-active .pin-pulse { animation: pulse 1.6s ease-out infinite; }
+.dest-pin.is-dimmed .pin { opacity: .28; transform: scale(.8); }
+.dest-pin.is-dimmed .pin-label { display: none; }
+.dest-pin.is-active { z-index: 1000 !important; }
+.dest-pin .route-badge {
+  position: absolute; top: -6px; right: -8px; z-index: 3;
+  min-width: 18px; height: 18px; padding: 0 4px; border-radius: 9999px;
+  background: #f97316; color: white; font-size: 10px; font-weight: 800;
+  display: grid; place-items: center; border: 2px solid white;
+}
+/* Zoomabhängige Darstellung: in der Übersicht kleinere Pins ohne Labels */
+.zoom-low .dest-pin .pin { transform: scale(.62); }
+.zoom-low .dest-pin:hover .pin, .zoom-low .dest-pin.is-active .pin { transform: scale(.9); }
+.zoom-low .dest-pin.is-dimmed .pin { transform: scale(.45); }
+.zoom-low .dest-pin .pin-label { display: none; }
+.zoom-low .pin-railay .pin { translate: 12px -10px; }
+.zoom-low .pin-koh-phangan .pin { translate: 6px -4px; }
+.zoom-mid .dest-pin .pin-label { font-size: 10px; }
+
+@keyframes pulse {
+  0% { transform: scale(1); opacity: .55; }
+  100% { transform: scale(2.6); opacity: 0; }
+}
+
+.sub-pin { background: none !important; border: none !important; }
+.sub-pin .sub {
+  width: 26px; height: 26px; border-radius: 9999px;
+  display: grid; place-items: center; font-size: 13px;
+  background: white; border: 3px solid var(--c);
+  box-shadow: 0 4px 10px -2px rgba(15,23,42,.35);
+  animation: pop .35s cubic-bezier(.2,.8,.2,1.4) both;
+  transition: transform .2s;
+}
+.sub-pin:hover .sub, .sub-pin.is-active .sub { transform: scale(1.3); }
+@keyframes pop { from { transform: scale(0); } to { transform: scale(1); } }
+
+.leaflet-tooltip.tie-tip {
+  background: #0f172a; color: white; border: none; border-radius: 10px;
+  padding: 6px 10px; font-size: 12px; box-shadow: 0 8px 20px -6px rgba(0,0,0,.4);
+}
+.leaflet-tooltip.tie-tip::before { display: none; }
+.leaflet-control-zoom { border: none !important; box-shadow: 0 6px 18px -6px rgba(15,23,42,.35) !important; border-radius: 12px !important; overflow: hidden; }
+.leaflet-control-zoom a { color: #0f172a !important; }
