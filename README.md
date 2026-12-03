@@ -19,3 +19,8 @@ npm run build    # Produktions-Build nach dist/
 
 Neue Insel hinzufügen = ein Objekt in `DESTINATIONS` ergänzen; Karte, Filter, Guide-Tabelle und Budget greifen automatisch darauf zu.
 Bilder sind thematische Unsplash-Symbolbilder; schlägt eines fehl, zeigt `SmartImage` einen Platzhalter. Eigene Fotos einfach in `gallery` eintragen.
+
+## Deployment (GitHub Pages)
+Jeder Push auf `main` baut die App per GitHub Actions (`.github/workflows/deploy.yml`) und veröffentlicht sie unter
+**https://lil7lee.github.io/Thailand-Explorer/**.
+Einmalig nötig: *Settings → Pages → Build and deployment → Source: „GitHub Actions“*.
