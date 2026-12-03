@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Circle, MapContainer, Marker, Polyline, TileLayer, Tooltip, useMap, useMapEvents } from 'react-leaflet';
+import { Circle, MapContainer, Marker, Polyline, TileLayer, Tooltip, useMap } from 'react-leaflet';
 import L from 'leaflet';
 import {
   MONTHS_LONG, REGION_COLOR, REGION_LABEL, SEASON_COLOR, SEASON_LABEL, SUBSPOT_META, DEST_BY_ID,
@@ -26,9 +26,24 @@ function DESTINATIONS_COORDS() {
   return Object.values(DEST_BY_ID).map((d) => d.coords);
 }
 
-function ZoomWatcher({ onZoom }: { onZoom: (z: number) => void }) {
-  const map = useMapEvents({ zoomend: () => onZoom(map.getZoom()) });
-  useEffect(() => onZoom(map.getZoom()), [map, onZoom]);
+/** Setzt die Zoom-Klasse direkt am Wrapper – ohne React-State, damit Zoomen keine Re-Renders auslöst */
+function ZoomClassSync() {
+  const map = useMap();
+  useEffect(() => {
+    const wrapper = map.getContainer().parentElement;
+    if (!wrapper) return;
+    const apply = () => {
+      const z = map.getZoom();
+      const cls = z < 7.5 ? 'zoom-low' : z < 10 ? 'zoom-mid' : 'zoom-high';
+      wrapper.classList.remove('zoom-low', 'zoom-mid', 'zoom-high');
+      wrapper.classList.add(cls);
+    };
+    apply();
+    map.on('zoomend', apply);
+    return () => {
+      map.off('zoomend', apply);
+    };
+  }, [map]);
   return null;
 }
 
@@ -130,9 +145,19 @@ function BaseTiles() {
   );
 }
 
+const iconCache = new Map<string, L.DivIcon>();
+function cached(key: string, make: () => L.DivIcon) {
+  let icon = iconCache.get(key);
+  if (!icon) {
+    icon = make();
+    iconCache.set(key, icon);
+  }
+  return icon;
+}
+
 function destIcon(d: Destination, season: Season, state: 'active' | 'dimmed' | 'normal', routeNr: string | null) {
   const initials = d.name.replace(/^Koh /, '').slice(0, 1);
-  return L.divIcon({
+  return cached(`d|${d.id}|${season}|${state}|${routeNr ?? ''}`, () => L.divIcon({
     className: `dest-pin pin-${d.id} ${state === 'active' ? 'is-active' : state === 'dimmed' ? 'is-dimmed' : ''}`,
     iconSize: [34, 34],
     iconAnchor: [17, 17],
@@ -143,23 +168,21 @@ function destIcon(d: Destination, season: Season, state: 'active' | 'dimmed' | '
         ${routeNr ? `<span class="route-badge">${routeNr}</span>` : ''}
         <span class="pin-label">${d.name}</span>
       </div>`,
-  });
+  }));
 }
 
 function subIcon(type: keyof typeof SUBSPOT_META, active: boolean) {
   const meta = SUBSPOT_META[type];
-  return L.divIcon({
+  return cached(`s|${type}|${active}`, () => L.divIcon({
     className: `sub-pin ${active ? 'is-active' : ''}`,
     iconSize: [26, 26],
     iconAnchor: [13, 13],
     html: `<div class="sub" style="--c:${meta.color}">${meta.emoji}</div>`,
-  });
+  }));
 }
 
 export default function MapView({ destinations, filters, selected, onSelect, activeSpot, onSpot, showRoute }: Props) {
   const { route } = useTrip();
-  const [zoom, setZoom] = useState(OVERVIEW_ZOOM);
-  const zoomClass = zoom < 7.5 ? 'zoom-low' : zoom < 10 ? 'zoom-mid' : 'zoom-high';
 
   const routeNumbers = useMemo(() => {
     const m: Record<string, string> = {};
@@ -172,7 +195,7 @@ export default function MapView({ destinations, filters, selected, onSelect, act
   const routeLine = route.map((s) => DEST_BY_ID[s.id]?.coords).filter(Boolean) as [number, number][];
 
   return (
-    <div className={`h-full w-full ${zoomClass}`}>
+    <div className="zoom-low h-full w-full">
       <MapContainer
         center={OVERVIEW_CENTER}
         zoom={OVERVIEW_ZOOM}
@@ -187,7 +210,7 @@ export default function MapView({ destinations, filters, selected, onSelect, act
       >
         <BaseTiles />
         <ZoomControlBottom />
-        <ZoomWatcher onZoom={setZoom} />
+        <ZoomClassSync />
         <FlyController selected={selected} activeSpot={activeSpot} />
 
         {/* Saison-Farbindikator */}
@@ -219,7 +242,7 @@ export default function MapView({ destinations, filters, selected, onSelect, act
           const state = isSel ? 'active' : !matchesFilters(d, filters) || (selected && !isSel) ? 'dimmed' : 'normal';
           return (
             <Marker
-              key={`${d.id}-${state}-${filters.month}-${routeNumbers[d.id] ?? ''}-${showRoute}`}
+              key={d.id}
               position={d.coords}
               icon={destIcon(d, d.seasons[filters.month], state, showRoute ? routeNumbers[d.id] ?? null : null)}
               zIndexOffset={isSel ? 1000 : 0}
@@ -239,7 +262,7 @@ export default function MapView({ destinations, filters, selected, onSelect, act
         {/* Sub-Spots der gewählten Insel */}
         {selected?.subSpots.map((s, i) => (
           <Marker
-            key={`${selected.id}-${i}-${activeSpot === i}`}
+            key={`${selected.id}-${i}`}
             position={s.coords}
             icon={subIcon(s.type, activeSpot === i)}
             zIndexOffset={activeSpot === i ? 900 : 500}
@@ -273,7 +296,7 @@ function ZoomControlBottom() {
 
 function Legend({ selected, month }: { selected: Destination | null; month: number }) {
   return (
-    <div className="pointer-events-none absolute bottom-3 left-3 z-[500] max-w-[70%] rounded-xl max-sm:scale-90 max-sm:origin-bottom-left border border-white/60 bg-white/90 px-3 py-2 text-[11px] shadow-lg backdrop-blur">
+    <div className="pointer-events-none absolute bottom-3 left-3 z-[500] max-w-[70%] rounded-xl max-sm:scale-90 max-sm:origin-bottom-left border border-slate-200/70 bg-white/95 px-3 py-2 text-[11px] shadow-lg">
       {selected ? (
         <div className="flex flex-wrap gap-x-3 gap-y-1">
           {Object.entries(SUBSPOT_META).map(([k, m]) => (
