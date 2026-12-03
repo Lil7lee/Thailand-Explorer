@@ -31,7 +31,7 @@ function Chip({ active, onClick, children }: { active: boolean; onClick: () => v
 }
 
 export default function FilterBar({ filters, onChange, showRoute, onToggleRoute }: Props) {
-  const [open, setOpen] = useState(() => typeof window === 'undefined' || window.innerWidth >= 640);
+  const [open, setOpen] = useState(false);
   const toggle = <T,>(list: T[], v: T) => (list.includes(v) ? list.filter((x) => x !== v) : [...list, v]);
   const activeCount = filters.vibes.length + filters.budgets.length + (filters.onlyGoodSeason ? 1 : 0);
 
@@ -61,9 +61,10 @@ export default function FilterBar({ filters, onChange, showRoute, onToggleRoute 
           </div>
           <button
             onClick={() => setOpen((o) => !o)}
-            className="flex shrink-0 items-center gap-1 rounded-lg px-2 py-1 text-xs font-semibold text-slate-600 hover:bg-slate-100"
+            className={`flex shrink-0 items-center gap-1 rounded-lg px-2 py-1 text-xs font-semibold hover:bg-slate-100 ${open ? 'bg-slate-100 text-slate-900' : 'text-slate-600'}`}
           >
             <SlidersHorizontal className="h-3.5 w-3.5" />
+            <span className="hidden sm:inline">Filter</span>
             {activeCount > 0 && <span className="grid h-4 min-w-4 place-items-center rounded-full bg-orange-500 px-1 text-[10px] text-white">{activeCount}</span>}
             <ChevronDown className={`h-3.5 w-3.5 transition-transform ${open ? 'rotate-180' : ''}`} />
           </button>

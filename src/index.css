@@ -25,7 +25,7 @@ body { @apply bg-sand-50 text-slate-800 antialiased; }
 .maplibregl-ctrl-attrib { font-size: 10px; }
 
 /* Ziel-Pin: Element ist 0×0 an der echten Position; Pin wird bei Bedarf aufgefächert */
-.dest-pin { width: 0; height: 0; cursor: pointer; --k: 1; --season: #22c55e; }
+.dest-pin { width: 0; height: 0; cursor: pointer; --k: 1; --season: #22c55e; will-change: transform; }
 .dest-pin .pin {
   position: absolute; left: 0; top: 0;
   transform: translate(calc(-50% + var(--dx) * var(--k)), calc(-50% + var(--dy) * var(--k)));
@@ -63,7 +63,7 @@ body { @apply bg-sand-50 text-slate-800 antialiased; }
 /* Linie zur echten Position + kleiner Ankerpunkt */
 .dest-pin .leader {
   position: absolute; left: 0; top: 0; height: 1.5px;
-  width: calc(var(--len) * var(--k)); transform-origin: 0 50%; transform: rotate(var(--ang));
+  width: var(--len); transform-origin: 0 50%; transform: rotate(var(--ang)) scaleX(var(--k));
   background: rgba(15,23,42,.45); opacity: var(--k);
 }
 .dest-pin .anchor-dot {
@@ -86,7 +86,8 @@ body { @apply bg-sand-50 text-slate-800 antialiased; }
   100% { transform: scale(2.8); opacity: 0; }
 }
 
-.sub-pin { cursor: pointer; animation: pop .35s cubic-bezier(.2,.8,.2,1.4) both; }
+.sub-pin { cursor: pointer; will-change: transform; }
+.sub-pin .sub { animation: pop .35s cubic-bezier(.2,.8,.2,1.4) both; }
 .sub-pin .sub {
   width: 28px; height: 28px; border-radius: 9999px;
   display: grid; place-items: center; font-size: 14px;

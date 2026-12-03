@@ -182,6 +182,29 @@ function createSubElement(type: keyof typeof SUBSPOT_META) {
   return el;
 }
 
+/**
+ * Öffnet ein Popup über dem Punkt – oder darunter, wenn oben die Filterleiste im Weg wäre.
+ * (dx, dy) = Pixelversatz des sichtbaren Pins gegenüber seiner echten Position.
+ */
+function openPopup(map: maplibregl.Map, lngLat: [number, number], html: string, dx = 0, dy = 0, gap = 16) {
+  const box = map.getContainer().getBoundingClientRect();
+  const bar = document.querySelector('[data-map-overlay="top"]')?.getBoundingClientRect();
+  const barBottom = bar ? bar.bottom - box.top : 0;
+  const y = map.project(lngLat).y + dy;
+  const below = y - 110 < barBottom;
+  return new maplibregl.Popup({
+    closeButton: false,
+    closeOnClick: false,
+    className: 'tie-pop',
+    maxWidth: '260px',
+    anchor: below ? 'top' : 'bottom',
+    offset: [dx, below ? dy + gap : dy - gap],
+  })
+    .setLngLat(lngLat)
+    .setHTML(html)
+    .addTo(map);
+}
+
 const esc = (s: string) => s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!);
 
 /* ---------- Komponente ---------- */
@@ -194,6 +217,7 @@ export default function MapView({ destinations, filters, selected, onSelect, act
   const subMarkersRef = useRef<maplibregl.Marker[]>([]);
   const hoverPopup = useRef<maplibregl.Popup | null>(null);
   const spotPopup = useRef<maplibregl.Popup | null>(null);
+  const pinPopup = useRef<maplibregl.Popup | null>(null);
   const initialFitDone = useRef(false);
 
   // Aktuelle Props für Event-Handler, die nur einmal registriert werden
@@ -245,7 +269,7 @@ export default function MapView({ destinations, filters, selected, onSelect, act
       pitchWithRotate: false,
       touchPitch: false,
       attributionControl: { compact: true },
-      fadeDuration: 150,
+      fadeDuration: 0,
     });
     mapRef.current = map;
     map.touchZoomRotate.disableRotation();
@@ -288,7 +312,6 @@ export default function MapView({ destinations, filters, selected, onSelect, act
     map.on('mouseleave', 'zones-fill', () => hoverPopup.current?.remove());
 
     hoverPopup.current = new maplibregl.Popup({ closeButton: false, closeOnClick: false, className: 'tie-pop', offset: 18, maxWidth: '260px' });
-    spotPopup.current = new maplibregl.Popup({ closeButton: false, closeOnClick: false, className: 'tie-pop', offset: 18, maxWidth: '260px' });
 
     /* Zoom-abhängige Darstellung – nur Klassen/CSS-Variablen, kein React-Render */
     const wrapper = container.parentElement!;
@@ -304,7 +327,11 @@ export default function MapView({ destinations, filters, selected, onSelect, act
       for (const [id, { el }] of Object.entries(markersRef.current)) {
         const fade = SPREAD[id]?.fade ?? 8;
         const k = Math.max(0, Math.min(1, (fade - z) / 2));
-        el.style.setProperty('--k', k.toFixed(3));
+        const v = k.toFixed(2);
+        if (el.dataset.k !== v) {
+          el.dataset.k = v;
+          el.style.setProperty('--k', v);
+        }
       }
     };
     map.on('zoom', onZoom);
@@ -317,6 +344,7 @@ export default function MapView({ destinations, filters, selected, onSelect, act
         ev.stopPropagation();
         const isSel = live.current.selected?.id === d.id;
         hoverPopup.current?.remove();
+        pinPopup.current?.remove();
         live.current.onSelect(isSel ? null : d.id);
       });
       el.addEventListener('mouseenter', () => {
@@ -324,13 +352,16 @@ export default function MapView({ destinations, filters, selected, onSelect, act
         const s = d.seasons[live.current.filters.month];
         const sp = SPREAD[d.id];
         const k = parseFloat(el.style.getPropertyValue('--k') || '0');
-        hoverPopup.current
-          ?.setOffset(sp ? [sp.dx * k, sp.dy * k - 16] : 16)
-          .setLngLat([d.coords[1], d.coords[0]])
-          .setHTML(`<b>${esc(d.name)}</b> · <span style="color:${SEASON_COLOR[s]}">${SEASON_LABEL[s]}</span><br><span class="muted">${esc(d.tagline)}</span>`)
-          .addTo(map);
+        pinPopup.current?.remove();
+        pinPopup.current = openPopup(
+          map,
+          [d.coords[1], d.coords[0]],
+          `<b>${esc(d.name)}</b> · <span style="color:${SEASON_COLOR[s]}">${SEASON_LABEL[s]}</span><br><span class="muted">${esc(d.tagline)}</span>`,
+          sp ? sp.dx * k : 0,
+          sp ? sp.dy * k : 0,
+        );
       });
-      el.addEventListener('mouseleave', () => hoverPopup.current?.remove());
+      el.addEventListener('mouseleave', () => pinPopup.current?.remove());
       const marker = new maplibregl.Marker({ element: el, anchor: 'center' }).setLngLat([d.coords[1], d.coords[0]]).addTo(map);
       markersRef.current[d.id] = { marker, el };
     }
@@ -396,16 +427,17 @@ export default function MapView({ destinations, filters, selected, onSelect, act
     if (!selected) return;
     selected.subSpots.forEach((s, i) => {
       const el = createSubElement(s.type);
-      el.style.animationDelay = `${i * 40}ms`;
+      el.querySelector<HTMLElement>('.sub')!.style.animationDelay = `${i * 40}ms`;
       el.addEventListener('click', (ev) => {
         ev.stopPropagation();
         live.current.onSpot(live.current.activeSpot === i ? null : i);
       });
       el.addEventListener('mouseenter', () => {
         if (live.current.activeSpot === i) return;
-        hoverPopup.current?.setOffset(18).setLngLat([s.coords[1], s.coords[0]]).setHTML(`<b>${SUBSPOT_META[s.type].emoji} ${esc(s.name)}</b><br><span class="muted">${esc(s.note)}</span>`).addTo(map);
+        pinPopup.current?.remove();
+        pinPopup.current = openPopup(map, [s.coords[1], s.coords[0]], `<b>${SUBSPOT_META[s.type].emoji} ${esc(s.name)}</b><br><span class="muted">${esc(s.note)}</span>`);
       });
-      el.addEventListener('mouseleave', () => hoverPopup.current?.remove());
+      el.addEventListener('mouseleave', () => pinPopup.current?.remove());
       subMarkersRef.current.push(new maplibregl.Marker({ element: el, anchor: 'center' }).setLngLat([s.coords[1], s.coords[0]]).addTo(map));
     });
   }, [selected]);
@@ -417,8 +449,16 @@ export default function MapView({ destinations, filters, selected, onSelect, act
     spotPopup.current?.remove();
     if (map && selected && activeSpot !== null && selected.subSpots[activeSpot]) {
       const s = selected.subSpots[activeSpot];
-      hoverPopup.current?.remove();
-      spotPopup.current?.setLngLat([s.coords[1], s.coords[0]]).setHTML(`<b>${SUBSPOT_META[s.type].emoji} ${esc(s.name)}</b><br><span class="muted">${esc(s.note)}</span>`).addTo(map);
+      pinPopup.current?.remove();
+      const show = () => {
+        spotPopup.current?.remove();
+        spotPopup.current = openPopup(map, [s.coords[1], s.coords[0]], `<b>${SUBSPOT_META[s.type].emoji} ${esc(s.name)}</b><br><span class="muted">${esc(s.note)}</span>`);
+      };
+      // Nach dem Kameraflug öffnen, damit die Richtung (oben/unten) zur Endposition passt
+      map.once('moveend', show);
+      return () => {
+        map.off('moveend', show);
+      };
     }
   }, [activeSpot, selected]);
 
