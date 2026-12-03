@@ -72,7 +72,7 @@ function FlyController({ selected, activeSpot }: { selected: Destination | null;
       if (animate) map.flyToBounds(bounds, { ...opts, duration: 1.1 });
       else map.fitBounds(bounds, opts);
     } else {
-      const opts = padFor(map, [30, 150], [30, 70]);
+      const opts = padFor(map, [20, 140], [20, 40]);
       if (animate) map.flyToBounds(ALL_BOUNDS, { ...opts, duration: 1 });
       else map.fitBounds(ALL_BOUNDS, opts);
     }
@@ -159,7 +159,7 @@ function subIcon(type: keyof typeof SUBSPOT_META, active: boolean) {
 export default function MapView({ destinations, filters, selected, onSelect, activeSpot, onSpot, showRoute }: Props) {
   const { route } = useTrip();
   const [zoom, setZoom] = useState(OVERVIEW_ZOOM);
-  const zoomClass = zoom < 8 ? 'zoom-low' : zoom < 10 ? 'zoom-mid' : 'zoom-high';
+  const zoomClass = zoom < 7.5 ? 'zoom-low' : zoom < 10 ? 'zoom-mid' : 'zoom-high';
 
   const routeNumbers = useMemo(() => {
     const m: Record<string, string> = {};
@@ -177,6 +177,9 @@ export default function MapView({ destinations, filters, selected, onSelect, act
         center={OVERVIEW_CENTER}
         zoom={OVERVIEW_ZOOM}
         minZoom={5}
+        zoomSnap={0.25}
+        zoomDelta={0.5}
+        wheelPxPerZoomLevel={90}
         maxZoom={17}
         zoomControl={false}
         className="h-full w-full"
