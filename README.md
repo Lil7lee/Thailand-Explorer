@@ -8,7 +8,7 @@ npm run dev      # http://localhost:5173
 npm run build    # Produktions-Build nach dist/
 ```
 
-**Stack:** React 18, TypeScript, Vite, Tailwind CSS v4, react-leaflet (CARTO Voyager Tiles), Framer Motion, Lucide Icons.
+**Stack:** React 18, TypeScript, Vite, Tailwind CSS v4, MapLibre GL (OpenFreeMap „Positron“, Fallback Esri Light Gray – kein API-Key nötig), Framer Motion, Lucide Icons.
 
 ## Struktur
 - `src/data/destinations.ts` – 14 Destinationen (Koordinaten, Saison je Monat, Sub-Spots, Galerie, Preise in THB)

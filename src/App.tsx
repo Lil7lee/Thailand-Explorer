@@ -41,7 +41,7 @@ export default function App() {
     if (view === 'guide') return <GuideView />;
     return (
       <div className="flex h-full flex-col lg:flex-row">
-        <section className="relative h-[55vh] shrink-0 lg:h-full lg:w-[65%]">
+        <section className="relative h-[64vh] shrink-0 lg:h-full lg:w-[65%]">
           <FilterBar filters={filters} onChange={setFilters} showRoute={showRoute} onToggleRoute={() => setShowRoute((s) => !s)} />
           <MapView
             destinations={DESTINATIONS}

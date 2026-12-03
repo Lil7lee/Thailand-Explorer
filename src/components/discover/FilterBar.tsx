@@ -37,7 +37,7 @@ export default function FilterBar({ filters, onChange, showRoute, onToggleRoute 
 
   return (
     <div className="pointer-events-none absolute inset-x-0 top-0 z-[600] p-2 sm:p-3">
-      <div className="pointer-events-auto rounded-2xl border border-slate-200/70 bg-white/95 shadow-xl shadow-slate-900/10">
+      <div data-map-overlay="top" className="pointer-events-auto rounded-2xl border border-slate-200/70 bg-white/95 shadow-xl shadow-slate-900/10">
         {/* Monatsleiste */}
         <div className="flex items-center gap-2 px-3 pt-2.5 pb-2">
           <CalendarDays className="h-4 w-4 shrink-0 text-cyan-600" />

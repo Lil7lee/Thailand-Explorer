@@ -1,8 +1,7 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
-import { Circle, MapContainer, Marker, Polyline, TileLayer, Tooltip, useMap } from 'react-leaflet';
-import L from 'leaflet';
+import { useEffect, useMemo, useRef } from 'react';
+import maplibregl, { type GeoJSONSource, type LngLatBoundsLike, type StyleSpecification } from 'maplibre-gl';
 import {
-  MONTHS_LONG, REGION_COLOR, REGION_LABEL, SEASON_COLOR, SEASON_LABEL, SUBSPOT_META, DEST_BY_ID,
+  DEST_BY_ID, MONTHS_LONG, REGION_COLOR, REGION_LABEL, SEASON_COLOR, SEASON_LABEL, SUBSPOT_META,
 } from '../../data/destinations';
 import { matchesFilters, type Filters } from '../../filters';
 import { useTrip } from '../../context/TripContext';
@@ -18,171 +17,188 @@ interface Props {
   showRoute: boolean;
 }
 
-const OVERVIEW_CENTER: [number, number] = [10.6, 100.6];
-const OVERVIEW_ZOOM = 6;
-const ALL_BOUNDS = L.latLngBounds(DESTINATIONS_COORDS());
+/* ---------- Kartenstil ---------- */
 
-function DESTINATIONS_COORDS() {
-  return Object.values(DEST_BY_ID).map((d) => d.coords);
+/** Heller Vektorstil ohne API-Key (OpenFreeMap, OpenMapTiles-Schema) */
+const PRIMARY_STYLE = 'https://tiles.openfreemap.org/styles/positron';
+
+/** Ausweichstil, falls OpenFreeMap nicht erreichbar ist */
+const FALLBACK_STYLE: StyleSpecification = {
+  version: 8,
+  sources: {
+    base: {
+      type: 'raster',
+      tiles: ['https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Light_Gray_Base/MapServer/tile/{z}/{y}/{x}'],
+      tileSize: 256,
+      maxzoom: 16,
+      attribution: 'Tiles &copy; Esri',
+    },
+    labels: {
+      type: 'raster',
+      tiles: ['https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Light_Gray_Reference/MapServer/tile/{z}/{y}/{x}'],
+      tileSize: 256,
+      maxzoom: 16,
+    },
+  },
+  layers: [
+    { id: 'base', type: 'raster', source: 'base' },
+    { id: 'labels', type: 'raster', source: 'labels' },
+  ],
+};
+
+/** Ortsnamen bevorzugt auf Deutsch/Englisch statt in Thai-Schrift */
+const LATIN_NAME = ['coalesce', ['get', 'name:de'], ['get', 'name_en'], ['get', 'name:en'], ['get', 'name:latin'], ['get', 'name']];
+
+function localizeLabels(map: maplibregl.Map) {
+  for (const layer of map.getStyle().layers ?? []) {
+    if (layer.type !== 'symbol') continue;
+    const field = map.getLayoutProperty(layer.id, 'text-field');
+    if (field && JSON.stringify(field).includes('name') && !layer.id.includes('housenumber')) {
+      map.setLayoutProperty(layer.id, 'text-field', LATIN_NAME as never);
+    }
+  }
 }
 
-/** Setzt die Zoom-Klasse direkt am Wrapper – ohne React-State, damit Zoomen keine Re-Renders auslöst */
-function ZoomClassSync() {
-  const map = useMap();
-  useEffect(() => {
-    const wrapper = map.getContainer().parentElement;
-    if (!wrapper) return;
-    const apply = () => {
-      const z = map.getZoom();
-      const cls = z < 7.5 ? 'zoom-low' : z < 10 ? 'zoom-mid' : 'zoom-high';
-      wrapper.classList.remove('zoom-low', 'zoom-mid', 'zoom-high');
-      wrapper.classList.add(cls);
-    };
-    apply();
-    map.on('zoomend', apply);
-    return () => {
-      map.off('zoomend', apply);
-    };
-  }, [map]);
-  return null;
-}
+/* ---------- Geometrie & Layout ---------- */
+
+const ALL_BOUNDS: LngLatBoundsLike = (() => {
+  const all = Object.values(DEST_BY_ID).map((d) => d.coords);
+  const lats = all.map((c) => c[0]);
+  const lngs = all.map((c) => c[1]);
+  return [[Math.min(...lngs), Math.min(...lats)], [Math.max(...lngs), Math.max(...lats)]];
+})();
 
 /** Großflächige Saison-Indikatoren je Küstenregion */
-const REGION_ZONES: { region: Exclude<Region, 'festland'>; center: [number, number]; radius: number; ref: string }[] = [
-  { region: 'andaman', center: [7.7, 98.8], radius: 150_000, ref: 'phuket' },
-  { region: 'golf', center: [9.8, 99.95], radius: 90_000, ref: 'koh-samui' },
-  { region: 'ost', center: [12.15, 102.05], radius: 95_000, ref: 'koh-chang' },
+const REGION_ZONES: { region: Exclude<Region, 'festland'>; center: [number, number]; km: number; ref: string }[] = [
+  { region: 'andaman', center: [7.7, 98.8], km: 150, ref: 'phuket' },
+  { region: 'golf', center: [9.8, 99.95], km: 90, ref: 'koh-samui' },
+  { region: 'ost', center: [12.15, 102.05], km: 95, ref: 'koh-chang' },
 ];
 
-function FlyController({ selected, activeSpot }: { selected: Destination | null; activeSpot: number | null }) {
-  const map = useMap();
-  const [ready, setReady] = useState(false);
-
-  // Erst loslegen, wenn der Container eine echte Größe hat (Safari misst sonst 0×0
-  // und der Startausschnitt landet im Nirgendwo). Bei jeder Größenänderung neu messen.
-  useEffect(() => {
-    const el = map.getContainer();
-    const check = () => {
-      map.invalidateSize({ pan: false });
-      const size = map.getSize();
-      if (size.x > 50 && size.y > 50) setReady(true);
-    };
-    check();
-    const ro = new ResizeObserver(check);
-    ro.observe(el);
-    return () => ro.disconnect();
-  }, [map]);
-
-  const first = useRef(true);
-  useEffect(() => {
-    if (!ready) return;
-    const animate = !first.current;
-    first.current = false;
-    if (selected && activeSpot !== null && selected.subSpots[activeSpot]) {
-      map.flyTo(selected.subSpots[activeSpot].coords, Math.max(map.getZoom(), selected.zoom + 1), { duration: 0.8 });
-    } else if (selected) {
-      // Auf Insel inkl. aller Sub-Spots zoomen
-      const bounds = L.latLngBounds([selected.coords, ...selected.subSpots.map((s) => s.coords)]);
-      const opts = { maxZoom: selected.zoom + 1, ...padFor(map, [40, 150], [40, 60]) };
-      if (animate) map.flyToBounds(bounds, { ...opts, duration: 1.1 });
-      else map.fitBounds(bounds, opts);
-    } else {
-      const opts = padFor(map, [20, 140], [20, 40]);
-      if (animate) map.flyToBounds(ALL_BOUNDS, { ...opts, duration: 1 });
-      else map.fitBounds(ALL_BOUNDS, opts);
-    }
-  }, [selected, activeSpot, map, ready]);
-
-  return null;
-}
-
-/** Padding nur so groß, wie der Kartenbereich es zulässt (kleine Screens) */
-function padFor(map: L.Map, tl: L.PointTuple, br: L.PointTuple) {
-  const { x, y } = map.getSize();
-  const fx = Math.min(1, (x * 0.4) / (tl[0] + br[0]));
-  const fy = Math.min(1, (y * 0.5) / (tl[1] + br[1]));
-  return {
-    paddingTopLeft: [tl[0] * fx, tl[1] * fy] as L.PointTuple,
-    paddingBottomRight: [br[0] * fx, br[1] * fy] as L.PointTuple,
-  };
-}
-
-/** Kartenkacheln ohne API-Key; fällt bei Ladefehlern automatisch auf Esri zurück */
-const TILE_PROVIDERS = [
-  {
-    url: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
-    attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>',
-    maxNativeZoom: 19,
-  },
-  {
-    url: 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}',
-    attribution: 'Tiles &copy; Esri',
-    maxNativeZoom: 19,
-  },
-];
-
-function BaseTiles() {
-  const [idx, setIdx] = useState(0);
-  const errors = useRef(0);
-  const p = TILE_PROVIDERS[idx];
-  return (
-    <TileLayer
-      key={p.url}
-      url={p.url}
-      attribution={p.attribution}
-      maxNativeZoom={p.maxNativeZoom}
-      className="base-tiles"
-      eventHandlers={{
-        tileerror: () => {
-          errors.current += 1;
-          if (errors.current > 6 && idx < TILE_PROVIDERS.length - 1) {
-            errors.current = 0;
-            setIdx(idx + 1);
-          }
-        },
-      }}
-    />
-  );
-}
-
-const iconCache = new Map<string, L.DivIcon>();
-function cached(key: string, make: () => L.DivIcon) {
-  let icon = iconCache.get(key);
-  if (!icon) {
-    icon = make();
-    iconCache.set(key, icon);
+function circlePolygon([lat, lng]: [number, number], km: number, steps = 72): [number, number][] {
+  const pts: [number, number][] = [];
+  for (let i = 0; i <= steps; i++) {
+    const a = (i / steps) * Math.PI * 2;
+    const dLat = (km / 111.32) * Math.sin(a);
+    const dLng = (km / (111.32 * Math.cos((lat * Math.PI) / 180))) * Math.cos(a);
+    pts.push([lng + dLng, lat + dLat]);
   }
-  return icon;
+  return pts;
 }
 
-function destIcon(d: Destination, season: Season, state: 'active' | 'dimmed' | 'normal', routeNr: string | null) {
-  const initials = d.name.replace(/^Koh /, '').slice(0, 1);
-  return cached(`d|${d.id}|${season}|${state}|${routeNr ?? ''}`, () => L.divIcon({
-    className: `dest-pin pin-${d.id} ${state === 'active' ? 'is-active' : state === 'dimmed' ? 'is-dimmed' : ''}`,
-    iconSize: [34, 34],
-    iconAnchor: [17, 17],
-    html: `
-      <div class="pin" style="--region:${REGION_COLOR[d.region]};--season:${SEASON_COLOR[season]}">
-        <span class="pin-pulse"></span>
-        <span class="pin-core">${d.region === 'festland' ? '★' : initials}</span>
-        ${routeNr ? `<span class="route-badge">${routeNr}</span>` : ''}
-        <span class="pin-label">${d.name}</span>
-      </div>`,
-  }));
+/**
+ * Dichte Inselgruppen werden in der Übersicht aufgefächert: Pin wird um (dx, dy) px
+ * verschoben, eine feine Linie zeigt auf die echte Position. Ab `fade` Zoom ist alles exakt.
+ */
+const SPREAD: Record<string, { dx: number; dy: number; side: 'left' | 'right'; fade?: number }> = {
+  'koh-yao-noi': { dx: -22, dy: -34, side: 'left' },
+  phuket: { dx: -34, dy: -2, side: 'left' },
+  'koh-phi-phi': { dx: -22, dy: 30, side: 'left' },
+  krabi: { dx: 30, dy: -36, side: 'right' },
+  railay: { dx: 48, dy: 2, side: 'right', fade: 10.5 },
+  'koh-lanta': { dx: 20, dy: 22, side: 'right' },
+  'koh-tao': { dx: 0, dy: -16, side: 'right' },
+  'koh-samui': { dx: 4, dy: 22, side: 'right' },
+  'koh-kood': { dx: 10, dy: 10, side: 'right' },
+  'koh-samet': { dx: 0, dy: 0, side: 'left' },
+};
+
+/** Reihenfolge, in der Labels bei Platzmangel Vorrang haben */
+const LABEL_PRIORITY = [
+  'bangkok', 'phuket', 'koh-samui', 'koh-phangan', 'koh-tao', 'krabi', 'koh-phi-phi', 'koh-lanta',
+  'koh-chang', 'koh-samet', 'koh-lipe', 'railay', 'koh-yao-noi', 'koh-kood',
+];
+
+/** Blendet Labels aus, die sich mit wichtigeren Labels oder Pins überschneiden */
+function declutter(markers: Record<string, { el: HTMLElement }>) {
+  const entries = LABEL_PRIORITY.map((id) => markers[id]).filter(Boolean);
+  entries.forEach(({ el }) => el.classList.remove('label-hidden'));
+  const pins = entries.filter(({ el }) => !el.classList.contains('is-dimmed')).map(({ el }) => el.querySelector('.pin-core')!.getBoundingClientRect());
+  const placed: DOMRect[] = [];
+  const hit = (a: DOMRect, b: DOMRect) => a.left < b.right - 1 && b.left < a.right - 1 && a.top < b.bottom - 1 && b.top < a.bottom - 1;
+  for (const { el } of entries) {
+    if (el.classList.contains('is-dimmed')) continue;
+    const r = el.querySelector('.pin-label')!.getBoundingClientRect();
+    const own = el.querySelector('.pin-core')!.getBoundingClientRect();
+    if (placed.some((p) => hit(r, p)) || pins.some((p) => p !== own && hit(r, p) && !(p.left === own.left && p.top === own.top))) {
+      el.classList.add('label-hidden');
+    } else {
+      placed.push(r);
+    }
+  }
 }
 
-function subIcon(type: keyof typeof SUBSPOT_META, active: boolean) {
-  const meta = SUBSPOT_META[type];
-  return cached(`s|${type}|${active}`, () => L.divIcon({
-    className: `sub-pin ${active ? 'is-active' : ''}`,
-    iconSize: [26, 26],
-    iconAnchor: [13, 13],
-    html: `<div class="sub" style="--c:${meta.color}">${meta.emoji}</div>`,
-  }));
+const ZOOM_LOW = 6.5;
+const ZOOM_MID = 9;
+
+/** Padding aus den tatsächlich sichtbaren Overlays (Filterleiste oben, Legende unten) messen */
+function padding(map: maplibregl.Map, extra = 30) {
+  const box = map.getContainer().getBoundingClientRect();
+  const bar = document.querySelector('[data-map-overlay="top"]')?.getBoundingClientRect();
+  const legend = document.querySelector('[data-map-overlay="bottom"]')?.getBoundingClientRect();
+  let top = (bar ? Math.max(0, bar.bottom - box.top) : 0) + extra;
+  let bottom = (legend ? Math.max(0, box.bottom - legend.top) : 0) + 16;
+  let side = Math.min(60, box.width * 0.08);
+  // Nie mehr als ~60 % der Höhe für Padding verbrauchen
+  const maxV = box.height * 0.6;
+  if (top + bottom > maxV) {
+    const f = maxV / (top + bottom);
+    top *= f;
+    bottom *= f;
+  }
+  if (side * 2 > box.width * 0.3) side = box.width * 0.15;
+  return { top, bottom, left: side, right: side };
 }
+
+/* ---------- Marker-DOM ---------- */
+
+function createDestElement(d: Destination) {
+  const spread = SPREAD[d.id] ?? { dx: 0, dy: 0, side: 'right' as const };
+  const el = document.createElement('div');
+  el.className = `dest-pin label-${spread.side}`;
+  el.style.setProperty('--region', REGION_COLOR[d.region]);
+  el.style.setProperty('--dx', `${spread.dx}px`);
+  el.style.setProperty('--dy', `${spread.dy}px`);
+  const len = Math.hypot(spread.dx, spread.dy);
+  el.style.setProperty('--len', `${len}px`);
+  el.style.setProperty('--ang', `${Math.atan2(spread.dy, spread.dx)}rad`);
+  el.innerHTML = `
+    <span class="leader"></span>
+    <span class="anchor-dot"></span>
+    <span class="pin">
+      <span class="pin-pulse"></span>
+      <span class="pin-core">${d.region === 'festland' ? '★' : ''}</span>
+      <span class="route-badge"></span>
+      <span class="pin-label">${d.name}</span>
+    </span>`;
+  return el;
+}
+
+function createSubElement(type: keyof typeof SUBSPOT_META) {
+  const el = document.createElement('div');
+  el.className = 'sub-pin';
+  el.style.setProperty('--c', SUBSPOT_META[type].color);
+  el.innerHTML = `<span class="sub">${SUBSPOT_META[type].emoji}</span>`;
+  return el;
+}
+
+const esc = (s: string) => s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!);
+
+/* ---------- Komponente ---------- */
 
 export default function MapView({ destinations, filters, selected, onSelect, activeSpot, onSpot, showRoute }: Props) {
   const { route } = useTrip();
+  const containerRef = useRef<HTMLDivElement>(null);
+  const mapRef = useRef<maplibregl.Map | null>(null);
+  const markersRef = useRef<Record<string, { marker: maplibregl.Marker; el: HTMLElement }>>({});
+  const subMarkersRef = useRef<maplibregl.Marker[]>([]);
+  const hoverPopup = useRef<maplibregl.Popup | null>(null);
+  const spotPopup = useRef<maplibregl.Popup | null>(null);
+  const initialFitDone = useRef(false);
+
+  // Aktuelle Props für Event-Handler, die nur einmal registriert werden
+  const live = useRef({ onSelect, onSpot, selected, filters, activeSpot });
+  live.current = { onSelect, onSpot, selected, filters, activeSpot };
 
   const routeNumbers = useMemo(() => {
     const m: Record<string, string> = {};
@@ -192,111 +208,254 @@ export default function MapView({ destinations, filters, selected, onSelect, act
     return m;
   }, [route]);
 
-  const routeLine = route.map((s) => DEST_BY_ID[s.id]?.coords).filter(Boolean) as [number, number][];
+  const zonesData = useMemo<GeoJSON.FeatureCollection>(() => ({
+    type: 'FeatureCollection',
+    features: REGION_ZONES.map((z) => {
+      const season = DEST_BY_ID[z.ref].seasons[filters.month];
+      return {
+        type: 'Feature',
+        properties: { color: SEASON_COLOR[season], label: `${REGION_LABEL[z.region]}: ${SEASON_LABEL[season]}` },
+        geometry: { type: 'Polygon', coordinates: [circlePolygon(z.center, z.km)] },
+      };
+    }),
+  }), [filters.month]);
+
+  const routeData = useMemo<GeoJSON.FeatureCollection>(() => ({
+    type: 'FeatureCollection',
+    features: showRoute && route.length > 1
+      ? [{ type: 'Feature', properties: {}, geometry: { type: 'LineString', coordinates: route.map((s) => [DEST_BY_ID[s.id].coords[1], DEST_BY_ID[s.id].coords[0]]) } }]
+      : [],
+  }), [route, showRoute]);
+
+  const overlays = useRef({ zonesData, routeData, showZones: !selected });
+  overlays.current = { zonesData, routeData, showZones: !selected };
+
+  /* ----- Karte einmalig erzeugen ----- */
+  useEffect(() => {
+    const container = containerRef.current!;
+    const map = new maplibregl.Map({
+      container,
+      style: PRIMARY_STYLE,
+      bounds: ALL_BOUNDS,
+      fitBoundsOptions: { padding: 40 },
+      minZoom: 4,
+      maxZoom: 17,
+      maxBounds: [[90, 0], [112, 23]],
+      dragRotate: false,
+      pitchWithRotate: false,
+      touchPitch: false,
+      attributionControl: { compact: true },
+      fadeDuration: 150,
+    });
+    mapRef.current = map;
+    map.touchZoomRotate.disableRotation();
+    map.keyboard.disableRotation();
+    map.addControl(new maplibregl.NavigationControl({ showCompass: false }), 'bottom-right');
+
+    /* Ausweichstil bei Ladefehlern */
+    let usingFallback = false;
+    let errors = 0;
+    map.on('error', () => {
+      if (usingFallback) return;
+      errors += 1;
+      if (errors >= 3 || !map.isStyleLoaded()) {
+        usingFallback = true;
+        map.setStyle(FALLBACK_STYLE);
+      }
+    });
+
+    /* Overlays nach jedem Stilwechsel (neu) anlegen */
+    map.on('style.load', () => {
+      if (!usingFallback) localizeLabels(map);
+      const o = overlays.current;
+      map.addSource('zones', { type: 'geojson', data: o.zonesData });
+      map.addLayer({ id: 'zones-fill', type: 'fill', source: 'zones', paint: { 'fill-color': ['get', 'color'], 'fill-opacity': 0.1 } });
+      map.addLayer({ id: 'zones-line', type: 'line', source: 'zones', paint: { 'line-color': ['get', 'color'], 'line-width': 1.5, 'line-dasharray': [2, 3], 'line-opacity': 0.8 } });
+      map.addSource('route', { type: 'geojson', data: o.routeData });
+      map.addLayer({ id: 'route-line', type: 'line', source: 'route', layout: { 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': '#f97316', 'line-width': 3, 'line-dasharray': [1.5, 2] } });
+      const vis = o.showZones ? 'visible' : 'none';
+      map.setLayoutProperty('zones-fill', 'visibility', vis);
+      map.setLayoutProperty('zones-line', 'visibility', vis);
+    });
+
+    /* Tooltip auf den Saison-Zonen */
+    map.on('mousemove', 'zones-fill', (e) => {
+      if (live.current.selected) return;
+      const f = e.features?.[0];
+      if (!f) return;
+      hoverPopup.current?.setOffset(0).setLngLat(e.lngLat).setHTML(`<b>${esc(String(f.properties.label))}</b> im ${MONTHS_LONG[live.current.filters.month]}`).addTo(map);
+    });
+    map.on('mouseleave', 'zones-fill', () => hoverPopup.current?.remove());
+
+    hoverPopup.current = new maplibregl.Popup({ closeButton: false, closeOnClick: false, className: 'tie-pop', offset: 18, maxWidth: '260px' });
+    spotPopup.current = new maplibregl.Popup({ closeButton: false, closeOnClick: false, className: 'tie-pop', offset: 18, maxWidth: '260px' });
+
+    /* Zoom-abhängige Darstellung – nur Klassen/CSS-Variablen, kein React-Render */
+    const wrapper = container.parentElement!;
+    let lastCls = '';
+    const onZoom = () => {
+      const z = map.getZoom();
+      const cls = z < ZOOM_LOW ? 'zoom-low' : z < ZOOM_MID ? 'zoom-mid' : 'zoom-high';
+      if (cls !== lastCls) {
+        wrapper.classList.remove('zoom-low', 'zoom-mid', 'zoom-high');
+        wrapper.classList.add(cls);
+        lastCls = cls;
+      }
+      for (const [id, { el }] of Object.entries(markersRef.current)) {
+        const fade = SPREAD[id]?.fade ?? 8;
+        const k = Math.max(0, Math.min(1, (fade - z) / 2));
+        el.style.setProperty('--k', k.toFixed(3));
+      }
+    };
+    map.on('zoom', onZoom);
+    map.on('moveend', () => declutter(markersRef.current));
+
+    /* Ziel-Marker einmalig anlegen */
+    for (const d of Object.values(DEST_BY_ID)) {
+      const el = createDestElement(d);
+      el.addEventListener('click', (ev) => {
+        ev.stopPropagation();
+        const isSel = live.current.selected?.id === d.id;
+        hoverPopup.current?.remove();
+        live.current.onSelect(isSel ? null : d.id);
+      });
+      el.addEventListener('mouseenter', () => {
+        if (live.current.selected?.id === d.id) return;
+        const s = d.seasons[live.current.filters.month];
+        const sp = SPREAD[d.id];
+        const k = parseFloat(el.style.getPropertyValue('--k') || '0');
+        hoverPopup.current
+          ?.setOffset(sp ? [sp.dx * k, sp.dy * k - 16] : 16)
+          .setLngLat([d.coords[1], d.coords[0]])
+          .setHTML(`<b>${esc(d.name)}</b> · <span style="color:${SEASON_COLOR[s]}">${SEASON_LABEL[s]}</span><br><span class="muted">${esc(d.tagline)}</span>`)
+          .addTo(map);
+      });
+      el.addEventListener('mouseleave', () => hoverPopup.current?.remove());
+      const marker = new maplibregl.Marker({ element: el, anchor: 'center' }).setLngLat([d.coords[1], d.coords[0]]).addTo(map);
+      markersRef.current[d.id] = { marker, el };
+    }
+    onZoom();
+
+    /* Größe beobachten (Layoutwechsel, Safari misst beim Start evtl. 0×0) */
+    const ro = new ResizeObserver(() => {
+      map.resize();
+      requestAnimationFrame(() => declutter(markersRef.current));
+      if (!initialFitDone.current && container.clientWidth > 50 && container.clientHeight > 50) {
+        initialFitDone.current = true;
+        if (!live.current.selected) map.fitBounds(ALL_BOUNDS, { padding: padding(map), duration: 0 });
+      }
+    });
+    ro.observe(container);
+
+    return () => {
+      ro.disconnect();
+      map.remove();
+      mapRef.current = null;
+      markersRef.current = {};
+      initialFitDone.current = false;
+    };
+  }, []);
+
+  /* ----- Ziel-Marker-Zustände ----- */
+  useEffect(() => {
+    for (const d of destinations) {
+      const entry = markersRef.current[d.id];
+      if (!entry) continue;
+      const { el } = entry;
+      const isSel = selected?.id === d.id;
+      const dimmed = !isSel && (!matchesFilters(d, filters) || !!selected);
+      el.classList.toggle('is-active', isSel);
+      el.classList.toggle('is-dimmed', dimmed);
+      el.style.setProperty('--season', SEASON_COLOR[d.seasons[filters.month] as Season]);
+      el.style.zIndex = isSel ? '30' : dimmed ? '1' : '10';
+      const badge = el.querySelector<HTMLElement>('.route-badge')!;
+      const nr = showRoute ? routeNumbers[d.id] : undefined;
+      badge.textContent = nr ?? '';
+      badge.style.display = nr ? 'grid' : 'none';
+    }
+    requestAnimationFrame(() => declutter(markersRef.current));
+  }, [destinations, filters, selected, routeNumbers, showRoute]);
+
+  /* ----- Overlays aktualisieren ----- */
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !map.getSource('zones')) return;
+    (map.getSource('zones') as GeoJSONSource).setData(zonesData);
+    (map.getSource('route') as GeoJSONSource).setData(routeData);
+    const vis = selected ? 'none' : 'visible';
+    map.setLayoutProperty('zones-fill', 'visibility', vis);
+    map.setLayoutProperty('zones-line', 'visibility', vis);
+  }, [zonesData, routeData, selected]);
+
+  /* ----- Sub-Spots der gewählten Insel ----- */
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map) return;
+    subMarkersRef.current.forEach((m) => m.remove());
+    subMarkersRef.current = [];
+    if (!selected) return;
+    selected.subSpots.forEach((s, i) => {
+      const el = createSubElement(s.type);
+      el.style.animationDelay = `${i * 40}ms`;
+      el.addEventListener('click', (ev) => {
+        ev.stopPropagation();
+        live.current.onSpot(live.current.activeSpot === i ? null : i);
+      });
+      el.addEventListener('mouseenter', () => {
+        if (live.current.activeSpot === i) return;
+        hoverPopup.current?.setOffset(18).setLngLat([s.coords[1], s.coords[0]]).setHTML(`<b>${SUBSPOT_META[s.type].emoji} ${esc(s.name)}</b><br><span class="muted">${esc(s.note)}</span>`).addTo(map);
+      });
+      el.addEventListener('mouseleave', () => hoverPopup.current?.remove());
+      subMarkersRef.current.push(new maplibregl.Marker({ element: el, anchor: 'center' }).setLngLat([s.coords[1], s.coords[0]]).addTo(map));
+    });
+  }, [selected]);
+
+  /* ----- Aktiver Sub-Spot: Hervorhebung & Popup ----- */
+  useEffect(() => {
+    const map = mapRef.current;
+    subMarkersRef.current.forEach((m, i) => m.getElement().classList.toggle('is-active', i === activeSpot));
+    spotPopup.current?.remove();
+    if (map && selected && activeSpot !== null && selected.subSpots[activeSpot]) {
+      const s = selected.subSpots[activeSpot];
+      hoverPopup.current?.remove();
+      spotPopup.current?.setLngLat([s.coords[1], s.coords[0]]).setHTML(`<b>${SUBSPOT_META[s.type].emoji} ${esc(s.name)}</b><br><span class="muted">${esc(s.note)}</span>`).addTo(map);
+    }
+  }, [activeSpot, selected]);
+
+  /* ----- Kamera ----- */
+  const firstCamera = useRef(true);
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map) return;
+    const duration = firstCamera.current ? 0 : 1200;
+    firstCamera.current = false;
+    // MapLibre nutzt 512er-Kacheln: Zoomstufen liegen 1 unter Leaflet-Werten
+    if (selected && activeSpot !== null && selected.subSpots[activeSpot]) {
+      const s = selected.subSpots[activeSpot];
+      map.flyTo({ center: [s.coords[1], s.coords[0]], zoom: Math.max(map.getZoom(), selected.zoom), duration: 900, essential: true });
+    } else if (selected) {
+      const pts = [selected.coords, ...selected.subSpots.map((s) => s.coords)];
+      const lats = pts.map((c) => c[0]);
+      const lngs = pts.map((c) => c[1]);
+      map.fitBounds([[Math.min(...lngs), Math.min(...lats)], [Math.max(...lngs), Math.max(...lats)]], {
+        padding: padding(map, 40), maxZoom: selected.zoom, duration, essential: true,
+      });
+    } else if (initialFitDone.current) {
+      map.fitBounds(ALL_BOUNDS, { padding: padding(map), duration, essential: true });
+    }
+  }, [selected, activeSpot]);
 
   return (
-    <div className="zoom-low h-full w-full">
-      <MapContainer
-        center={OVERVIEW_CENTER}
-        zoom={OVERVIEW_ZOOM}
-        minZoom={5}
-        zoomSnap={0.25}
-        zoomDelta={0.5}
-        wheelPxPerZoomLevel={90}
-        maxZoom={17}
-        zoomControl={false}
-        className="h-full w-full"
-        maxBounds={[[3, 94], [21, 108]]}
-      >
-        <BaseTiles />
-        <ZoomControlBottom />
-        <ZoomClassSync />
-        <FlyController selected={selected} activeSpot={activeSpot} />
-
-        {/* Saison-Farbindikator */}
-        {!selected &&
-          REGION_ZONES.map((z) => {
-            const season = DEST_BY_ID[z.ref].seasons[filters.month];
-            return (
-              <Circle
-                key={z.region}
-                center={z.center}
-                radius={z.radius}
-                pathOptions={{ color: SEASON_COLOR[season], weight: 1.5, dashArray: '4 6', fillColor: SEASON_COLOR[season], fillOpacity: 0.12 }}
-              >
-                <Tooltip className="tie-tip" sticky>
-                  <b>{REGION_LABEL[z.region]}</b> im {MONTHS_LONG[filters.month]}: {SEASON_LABEL[season]}
-                </Tooltip>
-              </Circle>
-            );
-          })}
-
-        {/* Route */}
-        {showRoute && routeLine.length > 1 && (
-          <Polyline positions={routeLine} pathOptions={{ color: '#f97316', weight: 3, dashArray: '8 8', opacity: 0.9 }} />
-        )}
-
-        {/* Destinationen */}
-        {destinations.map((d) => {
-          const isSel = selected?.id === d.id;
-          const state = isSel ? 'active' : !matchesFilters(d, filters) || (selected && !isSel) ? 'dimmed' : 'normal';
-          return (
-            <Marker
-              key={d.id}
-              position={d.coords}
-              icon={destIcon(d, d.seasons[filters.month], state, showRoute ? routeNumbers[d.id] ?? null : null)}
-              zIndexOffset={isSel ? 1000 : 0}
-              eventHandlers={{ click: () => onSelect(isSel ? null : d.id) }}
-            >
-              {!isSel && (
-                <Tooltip className="tie-tip" direction="top" offset={[0, -18]}>
-                  <b>{d.name}</b> · {SEASON_LABEL[d.seasons[filters.month]]}
-                  <br />
-                  <span style={{ opacity: 0.75 }}>{d.tagline}</span>
-                </Tooltip>
-              )}
-            </Marker>
-          );
-        })}
-
-        {/* Sub-Spots der gewählten Insel */}
-        {selected?.subSpots.map((s, i) => (
-          <Marker
-            key={`${selected.id}-${i}`}
-            position={s.coords}
-            icon={subIcon(s.type, activeSpot === i)}
-            zIndexOffset={activeSpot === i ? 900 : 500}
-            eventHandlers={{ click: () => onSpot(activeSpot === i ? null : i) }}
-          >
-            <Tooltip className="tie-tip" direction="top" offset={[0, -14]} permanent={activeSpot === i}>
-              <b>{SUBSPOT_META[s.type].emoji} {s.name}</b>
-              <br />
-              <span style={{ opacity: 0.8 }}>{s.note}</span>
-            </Tooltip>
-          </Marker>
-        ))}
-      </MapContainer>
-
+    <div className="zoom-low relative h-full w-full">
+      <div ref={containerRef} className="h-full w-full" />
       <Legend selected={selected} month={filters.month} />
     </div>
   );
 }
 
-function ZoomControlBottom() {
-  const map = useMap();
-  useEffect(() => {
-    const ctrl = L.control.zoom({ position: 'bottomright' });
-    ctrl.addTo(map);
-    return () => {
-      ctrl.remove();
-    };
-  }, [map]);
-  return null;
-}
-
 function Legend({ selected, month }: { selected: Destination | null; month: number }) {
   return (
-    <div className="pointer-events-none absolute bottom-3 left-3 z-[500] max-w-[70%] rounded-xl max-sm:scale-90 max-sm:origin-bottom-left border border-slate-200/70 bg-white/95 px-3 py-2 text-[11px] shadow-lg">
+    <div data-map-overlay="bottom" className="pointer-events-none absolute bottom-3 left-3 z-[5] max-w-[70%] rounded-xl border border-slate-200/70 bg-white/95 px-3 py-2 text-[11px] shadow-lg max-sm:origin-bottom-left max-sm:scale-90">
       {selected ? (
         <div className="flex flex-wrap gap-x-3 gap-y-1">
           {Object.entries(SUBSPOT_META).map(([k, m]) => (
