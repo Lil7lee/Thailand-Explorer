@@ -2,6 +2,7 @@ import { motion } from 'framer-motion';
 import { Check, Heart, MapPin, Moon, Navigation, Plus, Ship, ThumbsDown, ThumbsUp, X } from 'lucide-react';
 import Gallery from './Gallery';
 import PriceCheck from './PriceCheck';
+import VillaSection from './VillaSection';
 import { useTrip } from '../../context/TripContext';
 import {
   BUDGET_LABEL, MONTHS, MONTHS_LONG, REGION_COLOR, REGION_LABEL, SEASON_COLOR, SEASON_LABEL, SUBSPOT_META, VIBE_EMOJI, VIBE_LABEL,
@@ -122,9 +123,10 @@ export default function DetailDrawer({ dest, month, onClose, activeSpot, onSpot 
         </Section>
 
         {/* Sub-Spots */}
-        <Section title={`Top-Spots (${dest.subSpots.length})`} icon={<Navigation className="h-3 w-3" />}>
+        <Section title={`Top-Spots (${dest.subSpots.filter((s) => s.type !== 'villa').length})`} icon={<Navigation className="h-3 w-3" />}>
           <div className="space-y-1.5">
             {dest.subSpots.map((s, i) => {
+              if (s.type === 'villa') return null; // eigene Villen-Sektion
               const meta = SUBSPOT_META[s.type];
               const active = activeSpot === i;
               return (
@@ -147,6 +149,13 @@ export default function DetailDrawer({ dest, month, onClose, activeSpot, onSpot 
             })}
           </div>
         </Section>
+
+        {/* Luxus-Villen */}
+        {dest.villas && (
+          <Section title="Luxus-Villen (Airbnb)" icon={<span>🏡</span>}>
+            <VillaSection dest={dest} onArea={(i) => onSpot(i)} />
+          </Section>
+        )}
 
         {/* Preis-Check */}
         <Section title="Preis-Check (€ & THB)">

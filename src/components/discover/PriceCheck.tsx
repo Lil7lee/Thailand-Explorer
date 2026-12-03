@@ -1,9 +1,9 @@
 import { useState } from 'react';
 import { motion } from 'framer-motion';
-import { BedDouble, Beer, Bike, Hotel, Palmtree, Soup, Sparkles, UtensilsCrossed } from 'lucide-react';
+import { BedDouble, Beer, Bike, Home, Hotel, Palmtree, Soup, Sparkles, UtensilsCrossed } from 'lucide-react';
 import { useTrip } from '../../context/TripContext';
 import { eur, thb } from '../../data/destinations';
-import { STYLE_LABEL, dailyCost } from '../../budget';
+import { STYLE_LABEL, dailyCost, villaNight } from '../../budget';
 import type { Destination, TravelStyle } from '../../types';
 
 export default function PriceCheck({ dest }: { dest: Destination }) {
@@ -16,6 +16,7 @@ export default function PriceCheck({ dest }: { dest: Destination }) {
     { icon: BedDouble, label: 'Hostel (Bett im Dorm)', value: p.hostel },
     { icon: Hotel, label: 'Mittelklasse-Hotel (DZ)', value: p.midHotel },
     { icon: Palmtree, label: 'Luxus-Resort (DZ)', value: p.luxury },
+    ...(villaNight(dest) ? [{ icon: Home, label: 'Pool-Villa (ganze Villa)', value: villaNight(dest)! }] : []),
     { icon: Soup, label: 'Streetfood-Gericht', value: p.streetFood },
     { icon: UtensilsCrossed, label: 'Restaurant-Dinner', value: p.restaurant },
     { icon: Beer, label: 'Bier (Chang/Leo, groß)', value: p.beer },
@@ -23,10 +24,10 @@ export default function PriceCheck({ dest }: { dest: Destination }) {
     { icon: Sparkles, label: p.activity.label, value: p.activity.price },
   ];
 
-  const styles: TravelStyle[] = ['backpacker', 'mid', 'luxury'];
-  const costs = Object.fromEntries(styles.map((s) => [s, dailyCost(dest, s, budget.persons)])) as Record<TravelStyle, ReturnType<typeof dailyCost>>;
-  const max = costs.luxury.total;
-  const c = costs[style];
+  const styles: TravelStyle[] = dest.villas ? ['backpacker', 'mid', 'luxury', 'villa'] : ['backpacker', 'mid', 'luxury'];
+  const costs = Object.fromEntries((['backpacker', 'mid', 'luxury', 'villa'] as TravelStyle[]).map((s) => [s, dailyCost(dest, s, budget.persons)])) as Record<TravelStyle, ReturnType<typeof dailyCost>>;
+  const max = Math.max(...styles.map((s) => costs[s].total));
+  const c = costs[styles.includes(style) ? style : 'luxury'];
 
   return (
     <div className="space-y-3">
@@ -52,7 +53,7 @@ export default function PriceCheck({ dest }: { dest: Destination }) {
               <button
                 key={s}
                 onClick={() => setStyle(s)}
-                className={`rounded-full px-2.5 py-1 text-[11px] font-semibold transition-colors ${style === s ? 'bg-white text-slate-900' : 'text-white/70 hover:text-white'}`}
+                className={`rounded-full px-2 py-1 text-[11px] font-semibold transition-colors ${(styles.includes(style) ? style : 'luxury') === s ? 'bg-white text-slate-900' : 'text-white/70 hover:text-white'}`}
               >
                 {STYLE_LABEL[s]}
               </button>

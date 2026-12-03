@@ -1,5 +1,6 @@
 import type { Destination, GalleryImage, Region, Season, Vibe, BudgetLevel, SubSpotType } from '../types';
 import { pick } from './images';
+import { VILLAS } from './villas';
 
 /* ---------- Helfer ---------- */
 
@@ -73,6 +74,7 @@ export const SUBSPOT_META: Record<SubSpotType, { label: string; color: string; e
   nightlife: { label: 'Nightlife & Stadt', color: '#db2777', emoji: '🍹' },
   pier: { label: 'Pier & Anreise', color: '#475569', emoji: '⛴️' },
   dive: { label: 'Tauch- & Schnorchelspot', color: '#7c3aed', emoji: '🤿' },
+  villa: { label: 'Luxus-Villen', color: '#d97706', emoji: '🏡' },
 };
 
 export const MONTHS = ['Jan', 'Feb', 'Mär', 'Apr', 'Mai', 'Jun', 'Jul', 'Aug', 'Sep', 'Okt', 'Nov', 'Dez'];
@@ -470,6 +472,14 @@ export const DESTINATIONS: Destination[] = [
     cons: ['Kaum Nightlife', 'Viele Unterkünfte Jun–Sep zu'],
   },
 ];
+
+/* Villen-Daten anhängen und die Villen-Gegenden als Karten-Spots ergänzen */
+for (const d of DESTINATIONS) {
+  const v = VILLAS[d.id];
+  if (!v) continue;
+  d.villas = v;
+  d.subSpots.push(...v.areas.map((a) => ({ ...a, type: 'villa' as const })));
+}
 
 export const DEST_BY_ID: Record<string, Destination> = Object.fromEntries(
   DESTINATIONS.map((d) => [d.id, d]),

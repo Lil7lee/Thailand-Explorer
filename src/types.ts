@@ -7,7 +7,7 @@ export type BudgetLevel = 1 | 2 | 3;
 /** dry = Trockenzeit, mixed = Übergang, wet = Regenzeit */
 export type Season = 'dry' | 'mixed' | 'wet';
 
-export type SubSpotType = 'beach' | 'viewpoint' | 'nightlife' | 'pier' | 'dive';
+export type SubSpotType = 'beach' | 'viewpoint' | 'nightlife' | 'pier' | 'dive' | 'villa';
 
 export interface SubSpot {
   name: string;
@@ -53,6 +53,8 @@ export interface Destination {
   prices: PriceInfo;
   gettingThere: string;
   recommendedNights: [number, number];
+  /** Luxus-Villen / Ferienhäuser (Airbnb & Co.), falls es ein nennenswertes Angebot gibt */
+  villas?: VillaInfo;
   pros: string[];
   cons: string[];
 }
@@ -62,7 +64,19 @@ export interface RouteStop {
   nights: number;
 }
 
-export type TravelStyle = 'backpacker' | 'mid' | 'luxury';
+export interface VillaInfo {
+  /** Typische Preisspanne pro Nacht für die ganze Villa (THB, Hochsaison) */
+  priceRange: [number, number];
+  /** Typische Schlafzimmerzahl */
+  bedrooms: [number, number];
+  /** Suchbegriff für Airbnb */
+  airbnbLocation: string;
+  summary: string;
+  features: string[];
+  areas: { name: string; coords: [number, number]; note: string }[];
+}
+
+export type TravelStyle = 'backpacker' | 'mid' | 'luxury' | 'villa';
 
 export interface BudgetSettings {
   persons: number;

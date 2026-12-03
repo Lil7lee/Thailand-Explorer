@@ -31,7 +31,7 @@ export default function BudgetCalculator() {
   const { route, budget, setBudget } = useTrip();
   const legs = buildLegs(route, budget.startDate);
   const result = computeBudget(legs, budget);
-  const styles: TravelStyle[] = ['backpacker', 'mid', 'luxury'];
+  const styles: TravelStyle[] = ['backpacker', 'mid', 'luxury', 'villa'];
   const compare = styles.map((s) => ({ s, total: computeBudget(legs, { ...budget, style: s }).total }));
 
   return (
@@ -41,7 +41,7 @@ export default function BudgetCalculator() {
       </h2>
       <p className="mb-4 text-sm text-slate-500">Basierend auf deiner Route und den Preisen vor Ort.</p>
 
-      <div className="mb-3 grid grid-cols-3 gap-1 rounded-2xl bg-slate-100 p-1">
+      <div className="mb-3 grid grid-cols-4 gap-1 rounded-2xl bg-slate-100 p-1">
         {styles.map((s) => (
           <button
             key={s}
@@ -53,7 +53,10 @@ export default function BudgetCalculator() {
           </button>
         ))}
       </div>
-      <p className="mb-4 text-center text-[11px] text-slate-500">{STYLE_DESC[budget.style]}</p>
+      <p className="mb-4 text-center text-[11px] text-slate-500">
+        {STYLE_DESC[budget.style]}
+        {budget.style === 'villa' && ' · Wo es kaum Villen gibt (Railay, Phi Phi, Lipe, Samet), rechnet der Planer mit einem Luxus-Resort.'}
+      </p>
 
       <div className="mb-5 grid grid-cols-2 gap-2.5">
         <NumberField label="Personen" icon={<Users className="h-3 w-3" />} value={budget.persons} min={1} onChange={(n) => setBudget({ persons: Math.min(12, n) })} />
@@ -104,7 +107,7 @@ export default function BudgetCalculator() {
 
           <div className="mt-4 border-t border-slate-100 pt-3">
             <p className="mb-2 text-[11px] font-bold uppercase tracking-wide text-slate-400">Vergleich Reisestil (gesamt)</p>
-            <div className="grid grid-cols-3 gap-2">
+            <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
               {compare.map(({ s, total }) => (
                 <button
                   key={s}
